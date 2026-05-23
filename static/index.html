@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ReChat</title>
+  <style>
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; background: #f5f7fb; margin: 0; padding: 0; }
+    .page { margin: 0 auto; max-width: 720px; padding: 24px; }
+    h1, h2 { margin: 0 0 16px; }
+    .card { background: white; border-radius: 14px; box-shadow: 0 12px 30px rgba(0,0,0,0.08); padding: 24px; }
+    form { display: flex; gap: 12px; flex-wrap: wrap; }
+    input { flex: 1 1 240px; border: 1px solid #d1d5db; border-radius: 10px; padding: 12px; font-size: 1rem; }
+    button { border: 0; border-radius: 10px; padding: 12px 18px; background: #2563eb; color: white; font-weight: 600; cursor: pointer; }
+    button:hover { background: #1d4ed8; }
+    #messages { min-height: 320px; max-height: 520px; overflow-y: auto; padding: 16px; background: #f8fafc; border-radius: 12px; border: 1px solid #e5e7eb; margin-bottom: 16px; }
+    .message { margin-bottom: 12px; }
+    .message.system { color: #6b7280; font-style: italic; }
+    .meta { font-weight: 700; margin-right: 8px; }
+    #header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <section class="card" id="login-section">
+      <h1>ReChat</h1>
+      <p>Enter your name to join the websocket chat.</p>
+      <form id="login-form">
+        <input id="username" type="text" placeholder="Your name" maxlength="20" required />
+        <button type="submit">Join chat</button>
+      </form>
+    </section>
+
+    <section class="card" id="chat-section" style="display:none; margin-top: 24px;">
+      <div id="header">
+        <div>
+          <h2>Chat room</h2>
+          <div id="current-user"></div>
+        </div>
+      </div>
+      <div id="messages"></div>
+      <form id="message-form">
+        <input id="message-input" type="text" placeholder="Type a message" autocomplete="off" required />
+        <button type="submit">Send</button>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    const loginForm = document.getElementById('login-form');
+    const loginSection = document.getElementById('login-section');
+    const chatSection = document.getElementById('chat-section');
+    const currentUser = document.getElementById('current-user');
+    const messages = document.getElementById('messages');
+    const messageForm = document.getElementById('message-form');
+    const messageInput = document.getElementById('message-input');
+
+    let username = '';
+    let ws;
+
+    loginForm.addEventListener('submit', event => {
+      event.preventDefault();
+      username = document.getElementById('username').value.trim();
+      if (!username) {
+        return;
+      }
+      startChat();
+    });
+
+    messageForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const text = messageInput.value.trim();
+      if (!text || !ws || ws.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      ws.send(JSON.stringify({ content: text }));
+      messageInput.value = '';
+    });
+
+    function startChat() {
+      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = `${protocol}//${location.host}/ws?username=${encodeURIComponent(username)}`;
+      ws = new WebSocket(url);
+
+      ws.addEventListener('open', () => {
+        loginSection.style.display = 'none';
+        chatSection.style.display = 'block';
+        currentUser.textContent = `You are ${username}`;
+        appendSystemMessage('Connected to ReChat.');
+      });
+
+      ws.addEventListener('message', event => {
+        try {
+          const msg = JSON.parse(event.data);
+          appendMessage(msg);
+        } catch (err) {
+          appendSystemMessage('Bad message received');
+        }
+      });
+
+      ws.addEventListener('close', () => {
+        appendSystemMessage('Connection closed');
+      });
+
+      ws.addEventListener('error', () => {
+        appendSystemMessage('Connection error');
+      });
+    }
+
+    function appendMessage(msg) {
+      const entry = document.createElement('div');
+      entry.className = 'message';
+      entry.innerHTML = `<span class="meta">${escapeHtml(msg.author)}:</span> ${escapeHtml(msg.content)}`;
+      messages.appendChild(entry);
+      messages.scrollTop = messages.scrollHeight;
+    }
+
+    function appendSystemMessage(text) {
+      const entry = document.createElement('div');
+      entry.className = 'message system';
+      entry.textContent = text;
+      messages.appendChild(entry);
+      messages.scrollTop = messages.scrollHeight;
+    }
+
+    function escapeHtml(value) {
+      return value
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+  </script>
+</body>
+</html>
