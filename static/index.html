@@ -5,38 +5,71 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ReChat</title>
   <style>
-    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; background: #f5f7fb; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; background: #f5f7fb; margin: 0; padding: 0; color: #111827; }
     .page { margin: 0 auto; max-width: 720px; padding: 24px; }
     h1, h2 { margin: 0 0 16px; }
     .card { background: white; border-radius: 14px; box-shadow: 0 12px 30px rgba(0,0,0,0.08); padding: 24px; }
     form { display: flex; gap: 12px; flex-wrap: wrap; }
-    input { flex: 1 1 240px; border: 1px solid #d1d5db; border-radius: 10px; padding: 12px; font-size: 1rem; }
+    input, select { border: 1px solid #d1d5db; border-radius: 10px; box-sizing: border-box; font-size: 1rem; min-height: 44px; padding: 10px 12px; width: 100%; background: white; }
+    label { display: block; font-weight: 700; margin: 0 0 8px; }
     button { border: 0; border-radius: 10px; padding: 12px 18px; background: #2563eb; color: white; font-weight: 600; cursor: pointer; }
     button:hover { background: #1d4ed8; }
+    button.secondary { background: #e5e7eb; color: #111827; }
+    button.secondary:hover { background: #d1d5db; }
+    button:disabled { cursor: not-allowed; opacity: 0.65; }
+    .field { display: flex; flex: 1 1 100%; flex-direction: column; }
+    .room-tools { display: grid; gap: 16px; margin: 18px 0; }
+    .room-actions { align-items: flex-end; display: flex; gap: 12px; }
+    .status { color: #6b7280; margin: 12px 0 0; min-height: 1.4em; }
+    .error { color: #b91c1c; }
     #messages { min-height: 320px; max-height: 520px; overflow-y: auto; padding: 16px; background: #f8fafc; border-radius: 12px; border: 1px solid #e5e7eb; margin-bottom: 16px; }
     .message { margin-bottom: 12px; }
     .message.system { color: #6b7280; font-style: italic; }
     .meta { font-weight: 700; margin-right: 8px; }
     #header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+    #current-room { color: #4b5563; font-weight: 700; }
+    #leave-room { flex: 0 0 auto; }
   </style>
 </head>
 <body>
   <main class="page">
     <section class="card" id="login-section">
       <h1>ReChat</h1>
-      <p>Enter your name to join the websocket chat.</p>
+      <p>Enter your name, choose a room, or create a new one.</p>
       <form id="login-form">
-        <input id="username" type="text" placeholder="Your name" maxlength="20" required />
+        <div class="field">
+          <label for="username">Name</label>
+          <input id="username" type="text" placeholder="Your name" maxlength="20" required />
+        </div>
+        <div class="field">
+          <label for="room-select">Room</label>
+          <select id="room-select" required></select>
+        </div>
         <button type="submit">Join chat</button>
       </form>
+      <div class="room-tools">
+        <form id="room-form">
+          <div class="field">
+            <label for="room-name">New room</label>
+            <input id="room-name" type="text" placeholder="Room name" maxlength="40" />
+          </div>
+          <div class="room-actions">
+            <button class="secondary" id="refresh-rooms" type="button">Refresh</button>
+            <button type="submit">Create room</button>
+          </div>
+        </form>
+      </div>
+      <p class="status" id="login-status"></p>
     </section>
 
     <section class="card" id="chat-section" style="display:none; margin-top: 24px;">
       <div id="header">
         <div>
           <h2>Chat room</h2>
+          <div id="current-room"></div>
           <div id="current-user"></div>
         </div>
+        <button class="secondary" id="leave-room" type="button">Leave room</button>
       </div>
       <div id="messages"></div>
       <form id="message-form">
@@ -51,20 +84,51 @@
     const loginSection = document.getElementById('login-section');
     const chatSection = document.getElementById('chat-section');
     const currentUser = document.getElementById('current-user');
+    const currentRoom = document.getElementById('current-room');
     const messages = document.getElementById('messages');
     const messageForm = document.getElementById('message-form');
     const messageInput = document.getElementById('message-input');
+    const roomForm = document.getElementById('room-form');
+    const roomNameInput = document.getElementById('room-name');
+    const roomSelect = document.getElementById('room-select');
+    const refreshRooms = document.getElementById('refresh-rooms');
+    const loginStatus = document.getElementById('login-status');
+    const leaveRoom = document.getElementById('leave-room');
 
     let username = '';
+    let roomName = '';
     let ws;
+    let isLeavingRoom = false;
+
+    loadRooms();
 
     loginForm.addEventListener('submit', event => {
       event.preventDefault();
       username = document.getElementById('username').value.trim();
-      if (!username) {
+      roomName = roomSelect.value.trim();
+      if (!username || !roomName) {
+        setStatus('Enter your name and choose a room.', true);
         return;
       }
       startChat();
+    });
+
+    roomForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const newRoomName = roomNameInput.value.trim();
+      if (!newRoomName) {
+        setStatus('Enter a room name to create.', true);
+        return;
+      }
+      await createRoom(newRoomName);
+    });
+
+    refreshRooms.addEventListener('click', () => {
+      loadRooms();
+    });
+
+    leaveRoom.addEventListener('click', () => {
+      exitRoom();
     });
 
     messageForm.addEventListener('submit', event => {
@@ -77,16 +141,79 @@
       messageInput.value = '';
     });
 
+    async function loadRooms(selectedRoom) {
+      setStatus('Loading rooms...');
+      roomSelect.disabled = true;
+      try {
+        const response = await fetch('/rooms');
+        if (!response.ok) {
+          throw new Error('Unable to load rooms.');
+        }
+        const data = await response.json();
+        renderRooms(data.rooms || [], selectedRoom);
+        setStatus('');
+      } catch (err) {
+        renderRooms([]);
+        setStatus(err.message || 'Unable to load rooms.', true);
+      } finally {
+        roomSelect.disabled = false;
+      }
+    }
+
+    async function createRoom(newRoomName) {
+      setStatus('Creating room...');
+      const body = new URLSearchParams({ roomName: newRoomName });
+      try {
+        const response = await fetch('/rooms', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body
+        });
+        if (!response.ok) {
+          const text = await response.text();
+          throw new Error(text.trim() || 'Unable to create room.');
+        }
+        roomNameInput.value = '';
+        await loadRooms(newRoomName);
+        setStatus(`Room "${newRoomName}" is ready.`);
+      } catch (err) {
+        setStatus(err.message || 'Unable to create room.', true);
+      }
+    }
+
+    function renderRooms(roomNames, selectedRoom) {
+      roomSelect.innerHTML = '';
+      if (roomNames.length === 0) {
+        const option = document.createElement('option');
+        option.value = '';
+        option.textContent = 'No rooms available';
+        roomSelect.appendChild(option);
+        return;
+      }
+      for (const name of roomNames) {
+        const option = document.createElement('option');
+        option.value = name;
+        option.textContent = name;
+        roomSelect.appendChild(option);
+      }
+      if (selectedRoom && roomNames.includes(selectedRoom)) {
+        roomSelect.value = selectedRoom;
+      }
+    }
+
     function startChat() {
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${protocol}//${location.host}/ws?username=${encodeURIComponent(username)}`;
+      const url = `${protocol}//${location.host}/${encodeURIComponent(roomName)}/ws?username=${encodeURIComponent(username)}`;
       ws = new WebSocket(url);
+      isLeavingRoom = false;
+      leaveRoom.disabled = false;
 
       ws.addEventListener('open', () => {
         loginSection.style.display = 'none';
         chatSection.style.display = 'block';
         currentUser.textContent = `You are ${username}`;
-        appendSystemMessage('Connected to ReChat.');
+        currentRoom.textContent = `Room: ${roomName}`;
+        appendSystemMessage(`Connected to ${roomName}.`);
       });
 
       ws.addEventListener('message', event => {
@@ -99,12 +226,60 @@
       });
 
       ws.addEventListener('close', () => {
-        appendSystemMessage('Connection closed');
+        if (isLeavingRoom) {
+          return;
+        }
+        if (chatSection.style.display !== 'none') {
+          appendSystemMessage('Connection closed');
+          leaveRoom.disabled = true;
+        }
       });
 
       ws.addEventListener('error', () => {
         appendSystemMessage('Connection error');
       });
+    }
+
+    async function exitRoom() {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        returnToRooms(`Left ${roomName}.`);
+        return;
+      }
+
+      isLeavingRoom = true;
+      leaveRoom.disabled = true;
+      try {
+        const response = await fetch(`/${encodeURIComponent(roomName)}/leave?username=${encodeURIComponent(username)}`, {
+          method: 'POST'
+        });
+        if (!response.ok) {
+          const text = await response.text();
+          throw new Error(text.trim() || 'Unable to leave room.');
+        }
+        await returnToRooms(`Left ${roomName}.`);
+      } catch (err) {
+        isLeavingRoom = false;
+        leaveRoom.disabled = false;
+        appendSystemMessage(err.message || 'Unable to leave room.');
+      }
+    }
+
+    async function returnToRooms(statusText) {
+      ws = null;
+      messages.textContent = '';
+      messageInput.value = '';
+      currentRoom.textContent = '';
+      currentUser.textContent = '';
+      chatSection.style.display = 'none';
+      loginSection.style.display = 'block';
+      leaveRoom.disabled = true;
+      await loadRooms(roomName);
+      setStatus(statusText);
+    }
+
+    function setStatus(text, isError = false) {
+      loginStatus.textContent = text;
+      loginStatus.classList.toggle('error', isError);
     }
 
     function appendMessage(msg) {

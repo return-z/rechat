@@ -1,4 +1,4 @@
-package controller
+package manager
 
 import (
 	"time"
@@ -35,11 +35,11 @@ func (c *Client) RecvMsgs() {
 	for {
 		msg, err := c.clientConn.RecvMsg()
 		if err != nil {
-			c.controller.deregisterCh <- c
+			c.controller.Deregister(c)
 			return
 		}
 		msg.Author = c.username
 		msg.SentTs = time.Now()
-		c.controller.broadcastCh <- msg
+		c.controller.Broadcast(msg)
 	}
 }

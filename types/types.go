@@ -7,3 +7,7 @@ type Message struct {
 	Content string    `json:"content"`
 	SentTs  time.Time `json:"sentTs"`
 }
+
+type Rooms struct {
+	Rooms []string `json:"rooms"`
+}
