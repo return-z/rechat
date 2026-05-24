@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 )
 
 type Manager struct {
@@ -102,24 +101,18 @@ func (c *Controller) processRegister(cl *Client) {
 }
 
 func (c *Controller) processDeregister(cl *Client) {
-	var leftMsg *types.Message
+	shouldClose := false
 
 	c.mu.Lock()
 	if existing, ok := c.clients[cl.username]; ok && existing == cl {
 		delete(c.clients, cl.username)
-		close(cl.sendCh)
-		leftMsg = &types.Message{
-			Author:  "System",
-			Content: cl.username + " left the chat",
-			SentTs:  time.Now(),
-		}
+		shouldClose = true
 	}
 	c.mu.Unlock()
 
-	if leftMsg != nil {
-		c.processBroadcast(*leftMsg)
+	if shouldClose {
+		cl.Close()
 	}
-	cl.clientConn.Close()
 }
 
 func (c *Controller) processBroadcast(msg types.Message) {

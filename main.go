@@ -134,8 +134,7 @@ func HandleWebsocket(m *manager.Manager, w http.ResponseWriter, r *http.Request)
 		SentTs:  time.Now(),
 	})
 
-	go client.SendMsgs()
-	go client.RecvMsgs()
+	go client.HandleClient()
 }
 
 func HandleLeaveRoom(m *manager.Manager, w http.ResponseWriter, r *http.Request) {
